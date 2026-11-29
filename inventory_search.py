@@ -3,6 +3,7 @@ from typing import List, Optional
 from fastapi import Depends, HTTPException, Query
 from monthly_inventory import require_access, address_key
 from property_capture import hydrate_captures
+from inventory_sort import address_order_sql
 
 
 def criteria_sql(alias, values):
@@ -25,10 +26,35 @@ def criteria_sql(alias, values):
     return where, args
 
 
+def property_search_cte():
+    # Same property identity used for shared GPS/direction captures. Blank identities
+    # remain separate rather than collapsing unrelated records.
+    key = lambda field: f"REGEXP_REPLACE(LOWER(COALESCE({field},'')), '[[:space:],.‐‑‒–—−-]+', '')"
+    inventory = "COALESCE(l.is_deleted,0)=0 AND (LOWER(TRIM(l.lead_type)) IN ('seller','builder','owner','landlord','rent','agent') OR LOWER(TRIM(l.source_type))='cold_calling')"
+    return f"""WITH property_records AS (
+      SELECT l.id,'inventory' AS source,0 AS priority,NULL AS book_month,l.address,l.location,
+             l.Property_locationUrl,l.building_facing FROM leads l WHERE {inventory}
+      UNION ALL
+      SELECT e.id,'monthly',1,b.book_month,e.address,e.location,e.Property_locationUrl,e.building_facing
+      FROM monthly_inventory_entries e JOIN monthly_inventory_books b ON b.id=e.book_id WHERE e.is_deleted=0
+    ), property_keys AS (
+      SELECT *, CASE WHEN {key('address')}='' OR {key('location')}=''
+        THEN CONCAT(source,':',id) ELSE CONCAT({key('address')},CHAR(31),{key('location')}) END AS property_key
+      FROM property_records
+    ), ranked_properties AS (
+      SELECT *, ROW_NUMBER() OVER (PARTITION BY property_key ORDER BY priority,book_month DESC,id DESC) AS property_rank,
+        FIRST_VALUE(Property_locationUrl) OVER (PARTITION BY property_key
+          ORDER BY (NULLIF(TRIM(Property_locationUrl),'') IS NULL),priority,book_month DESC,id DESC) AS saved_location,
+        FIRST_VALUE(building_facing) OVER (PARTITION BY property_key
+          ORDER BY (NULLIF(TRIM(building_facing),'') IS NULL),priority,book_month DESC,id DESC) AS saved_direction
+      FROM property_keys
+    ) """
+
+
 def register_routes(router, env):
     @router.get('/inventory-search')
     def search(address: str = Query('', max_length=200), location: str = Query('', max_length=200),
-               locations: Optional[List[str]] = Query(None), lead_type: str = '',
+               locations: Optional[List[str]] = Query(None), lead_type: str = '', capture_filter: str = '',
                floor: str = Query('', max_length=100), min_area: float = Query(None, ge=0),
                max_area: float = Query(None, ge=0), min_price: float = Query(None, ge=0),
                max_price: float = Query(None, ge=0), page: int = Query(1, ge=1),
@@ -36,12 +62,14 @@ def register_routes(router, env):
         require_access(user)
         if lead_type not in ('', 'sale', 'rent'):
             raise HTTPException(422, 'Choose Sale or Rent.')
+        if capture_filter not in ('', 'location_missing', 'direction_missing'):
+            raise HTTPException(422, 'Choose a valid capture filter.')
         values = dict(address=address, location=location, floor=floor, min_area=min_area, max_area=max_area)
         selected_locations = [value.strip() for value in (locations or []) if value.strip()]
         for low, high in ((min_area, max_area), (min_price, max_price)):
             if low is not None and high is not None and low > high:
                 raise HTTPException(422, 'Minimum must not exceed maximum.')
-        if not lead_type and not selected_locations and not any(value.strip() if isinstance(value, str) else value is not None for value in [*values.values(), min_price, max_price]):
+        if not capture_filter and not lead_type and not selected_locations and not any(value.strip() if isinstance(value, str) else value is not None for value in [*values.values(), min_price, max_price]):
             return {'items': [], 'total': 0, 'page': page, 'has_more': False}
         with env['get_db']() as conn:
             cursor = conn.cursor()
@@ -50,6 +78,12 @@ def register_routes(router, env):
             mw, ma = criteria_sql('e', values)
             lw[:0] = ["COALESCE(l.is_deleted,0)=0", "(LOWER(TRIM(l.lead_type)) IN ('seller','builder','owner','landlord','rent','agent') OR LOWER(TRIM(l.source_type))='cold_calling')"]
             mw.insert(0, 'e.is_deleted=0')
+            lw.append("EXISTS (SELECT 1 FROM ranked_properties rp WHERE rp.source='inventory' AND rp.id=l.id AND rp.property_rank=1)")
+            mw.append("EXISTS (SELECT 1 FROM ranked_properties rp WHERE rp.source='monthly' AND rp.id=e.id AND rp.property_rank=1)")
+            if capture_filter:
+                field = 'saved_location' if capture_filter == 'location_missing' else 'saved_direction'
+                for conditions, source, alias in ((lw, 'inventory', 'l'), (mw, 'monthly', 'e')):
+                    conditions.append(f"EXISTS (SELECT 1 FROM ranked_properties rp WHERE rp.source='{source}' AND rp.id={alias}.id AND NULLIF(TRIM(rp.{field}),'') IS NULL)")
             if lead_type:
                 # Match the inventory screen's sale/rent classification, including agents in both.
                 types = ('seller', 'builder', 'owner', 'agent') if lead_type == 'sale' else ('landlord', 'rent', 'agent')
@@ -70,12 +104,12 @@ def register_routes(router, env):
                 lw.append(f'(({price_high})<=0 OR (' + ' AND '.join(price_checks) + '))')
                 la.extend(pa)
             # Monthly books carry no structured asking price; include them regardless of price bounds.
-            union = "SELECT l.id,'inventory' AS source FROM leads l WHERE " + ' AND '.join(lw)
-            union += " UNION ALL SELECT e.id,'monthly' AS source FROM monthly_inventory_entries e JOIN monthly_inventory_books b ON b.id=e.book_id WHERE " + ' AND '.join(mw)
+            union = "SELECT l.id,l.address,l.location,'inventory' AS source FROM leads l WHERE " + ' AND '.join(lw)
+            union += " UNION ALL SELECT e.id,e.address,e.location,'monthly' AS source FROM monthly_inventory_entries e JOIN monthly_inventory_books b ON b.id=e.book_id WHERE " + ' AND '.join(mw)
             args = la + ma
-            cursor.execute('SELECT COUNT(*) AS total FROM (' + union + ') results', args)
+            cursor.execute(property_search_cte() + 'SELECT COUNT(*) AS total FROM (' + union + ') results', args)
             total = cursor.fetchone()['total']
-            cursor.execute('SELECT * FROM (' + union + ') results ORDER BY source,id DESC LIMIT 40 OFFSET %s', args + [(page-1)*40])
+            cursor.execute(property_search_cte() + 'SELECT * FROM (' + union + ') results ORDER BY LOWER(TRIM(location)), ' + address_order_sql('address') + ', source,id DESC LIMIT 40 OFFSET %s', args + [(page-1)*40])
             selected = list(cursor.fetchall())
             items = {}
             for source in ('inventory', 'monthly'):

@@ -266,6 +266,8 @@ def get_dropdown_options(response: Response):
     except pymysql.MySQLError:
         logging.exception("Shared dropdown catalogue unavailable")
         raise HTTPException(status_code=503, detail="Shared dropdowns are unavailable. Install the LMS global dropdown migration.")
+    if not any(row['value'] == 't_point' for row in options['amenities']):
+        options['amenities'].append({'value': 't_point', 'label': 'T-Point'})
     return {"schema_version": 1, "options": options}
 
 # ============= Helper Functions =============
