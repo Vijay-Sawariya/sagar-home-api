@@ -26,6 +26,10 @@ def criteria_sql(alias, values):
     return where, args
 
 
+def available_status_sql(column):
+    return f"LOWER(TRIM(COALESCE({column},''))) NOT IN ('sold','not available','already rented')"
+
+
 def search_text_sql(column):
     # Leads and monthly books can use different legacy character sets/collations.
     # Normalize before UNION/REGEXP/window comparisons (including Unicode dashes).
@@ -85,6 +89,10 @@ def register_routes(router, env):
             mw, ma = criteria_sql('e', values)
             lw[:0] = ["COALESCE(l.is_deleted,0)=0", "(LOWER(TRIM(l.lead_type)) IN ('seller','builder','owner','landlord','rent','agent') OR LOWER(TRIM(l.source_type))='cold_calling')"]
             mw.insert(0, 'e.is_deleted=0')
+            lw.append(available_status_sql('l.lead_status'))
+            mw.append(available_status_sql('e.inventory_status'))
+            # Filter after property ranking so an unavailable canonical record
+            # cannot reappear through an older duplicate in the other source.
             lw.append("EXISTS (SELECT 1 FROM ranked_properties rp WHERE rp.source='inventory' AND rp.id=l.id AND rp.property_rank=1)")
             mw.append("EXISTS (SELECT 1 FROM ranked_properties rp WHERE rp.source='monthly' AND rp.id=e.id AND rp.property_rank=1)")
             if capture_filter:
