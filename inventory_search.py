@@ -26,16 +26,23 @@ def criteria_sql(alias, values):
     return where, args
 
 
+def search_text_sql(column):
+    # Leads and monthly books can use different legacy character sets/collations.
+    # Normalize before UNION/REGEXP/window comparisons (including Unicode dashes).
+    return f"CONVERT({column} USING utf8mb4) COLLATE utf8mb4_unicode_ci"
+
+
 def property_search_cte():
     # Same property identity used for shared GPS/direction captures. Blank identities
     # remain separate rather than collapsing unrelated records.
     key = lambda field: f"REGEXP_REPLACE(LOWER(COALESCE({field},'')), '[[:space:],.‐‑‒–—−-]+', '')"
     inventory = "COALESCE(l.is_deleted,0)=0 AND (LOWER(TRIM(l.lead_type)) IN ('seller','builder','owner','landlord','rent','agent') OR LOWER(TRIM(l.source_type))='cold_calling')"
+    fields = lambda alias: ','.join(f"{search_text_sql(alias + '.' + field)} AS {field}" for field in
+                                      ('address', 'location', 'Property_locationUrl', 'building_facing'))
     return f"""WITH property_records AS (
-      SELECT l.id,'inventory' AS source,0 AS priority,NULL AS book_month,l.address,l.location,
-             l.Property_locationUrl,l.building_facing FROM leads l WHERE {inventory}
+      SELECT l.id,'inventory' AS source,0 AS priority,NULL AS book_month,{fields('l')} FROM leads l WHERE {inventory}
       UNION ALL
-      SELECT e.id,'monthly',1,b.book_month,e.address,e.location,e.Property_locationUrl,e.building_facing
+      SELECT e.id,'monthly',1,b.book_month,{fields('e')}
       FROM monthly_inventory_entries e JOIN monthly_inventory_books b ON b.id=e.book_id WHERE e.is_deleted=0
     ), property_keys AS (
       SELECT *, CASE WHEN {key('address')}='' OR {key('location')}=''
@@ -104,8 +111,8 @@ def register_routes(router, env):
                 lw.append(f'(({price_high})<=0 OR (' + ' AND '.join(price_checks) + '))')
                 la.extend(pa)
             # Monthly books carry no structured asking price; include them regardless of price bounds.
-            union = "SELECT l.id,l.address,l.location,'inventory' AS source FROM leads l WHERE " + ' AND '.join(lw)
-            union += " UNION ALL SELECT e.id,e.address,e.location,'monthly' AS source FROM monthly_inventory_entries e JOIN monthly_inventory_books b ON b.id=e.book_id WHERE " + ' AND '.join(mw)
+            union = f"SELECT l.id,{search_text_sql('l.address')} AS address,{search_text_sql('l.location')} AS location,'inventory' AS source FROM leads l WHERE " + ' AND '.join(lw)
+            union += f" UNION ALL SELECT e.id,{search_text_sql('e.address')} AS address,{search_text_sql('e.location')} AS location,'monthly' AS source FROM monthly_inventory_entries e JOIN monthly_inventory_books b ON b.id=e.book_id WHERE " + ' AND '.join(mw)
             args = la + ma
             cursor.execute(property_search_cte() + 'SELECT COUNT(*) AS total FROM (' + union + ') results', args)
             total = cursor.fetchone()['total']
