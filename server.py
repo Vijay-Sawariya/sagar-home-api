@@ -6394,6 +6394,9 @@ register_enquiry_management_routes(api_router, get_db, get_current_user, _table_
 from global_search import register_routes as register_global_search_routes
 register_global_search_routes(api_router, globals())
 
+from inventory_search import register_routes as register_inventory_search_routes
+register_inventory_search_routes(api_router, globals())
+
 app.include_router(api_router)
 
 app.add_middleware(

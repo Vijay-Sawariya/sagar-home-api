@@ -300,7 +300,7 @@ def register_routes(router, get_db, get_current_user, lead_model):
 
     @router.post('/monthly-inventory/{entry_id}/details')
     def update_details(entry_id: int, payload: dict = Body(...), user=Depends(authorized)):
-        allowed = {'Property_locationUrl', 'building_facing', 'construction_stage'}
+        allowed = {'Property_locationUrl', 'building_facing', 'construction_stage', 'required_amenities'}
         if not payload or set(payload) - allowed:
             raise HTTPException(422, 'Choose location, direction or construction stage to update.')
         directions = ('North', 'NorthEast', 'East', 'SouthEast', 'South', 'SouthWest', 'West', 'NorthWest')
@@ -309,6 +309,8 @@ def register_routes(router, get_db, get_current_user, lead_model):
             if not isinstance(value, str):
                 raise HTTPException(422, 'Enter valid inventory details.')
             value = value.strip()
+            if key == 'required_amenities' and len(value) > 2000:
+                raise HTTPException(422, 'Please shorten amenities.')
             if key == 'construction_stage':
                 try:
                     validate_stage(value)
