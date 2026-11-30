@@ -93,7 +93,7 @@ def register_routes(router, env):
                             continue
                         total += 1
                         if (page - 1)*20 < total <= page*20:
-                            items.append({'row': {k: row[k] for k in FIELDS if k in row},
+                            items.append({'row': {k: row[k] for k in (*FIELDS, 'Property_locationUrl') if k in row},
                                           'url': path + str(row['id']) if path.endswith('/') else (path + '?entry_id=' + str(row['id']) if key == 'monthly' else path)})
                     groups[key] = {'label': label, 'total': total, 'items': items}
                 except Exception:
