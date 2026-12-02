@@ -19,6 +19,10 @@ from fastapi.responses import StreamingResponse
 CATEGORIES = ('residential_sale', 'residential_rent', 'commercial_sale', 'commercial_rent')
 
 
+def address_search_sql(column):
+    return f"REGEXP_REPLACE(LOWER(CONVERT({column} USING utf8mb4) COLLATE utf8mb4_unicode_ci), '[[:space:],.‐‑‒–—−-]+', '')"
+
+
 def require_access(user):
     if not user.get('id') or user.get('username') != 'vsawariya':
         raise HTTPException(403, 'Monthly inventory books are available only to vsawariya.')
@@ -259,15 +263,17 @@ def register_routes(router, get_db, get_current_user, lead_model):
             if category:
                 where.append('b.category=%s'); args.append(category)
             if search.strip():
-                where.append("CONCAT_WS(' ',e.owner_name,e.phone,e.address,e.location,e.note) LIKE %s")
-                args.append('%' + search.strip()[:200] + '%')
+                where.append("(CONCAT_WS(' ',e.owner_name,e.phone,e.address,e.location,e.note) LIKE %s OR "
+                             + address_search_sql('e.address') + ' LIKE ' + address_search_sql('%s') + ")")
+                args.extend(['%' + search.strip()[:200] + '%'] * 2)
             selected_locations = list(dict.fromkeys(value.strip() for value in (locations or []) if value.strip()))
             if selected_locations:
                 where.append('e.location IN (' + ','.join(['%s'] * len(selected_locations)) + ')')
                 args.extend(selected_locations)
             for column, value in [('location', location), ('address', address), ('owner_name', owner_name), ('phone', phone), ('floor', floor)]:
                 if value.strip():
-                    where.append(f'e.{column} LIKE %s')
+                    where.append(address_search_sql('e.address') + ' LIKE ' + address_search_sql('%s')
+                                 if column == 'address' else f'e.{column} LIKE %s')
                     args.append('%' + value.strip()[:200] + '%')
             for operator, value in [('>=', min_area), ('<=', max_area)]:
                 if value is not None:
