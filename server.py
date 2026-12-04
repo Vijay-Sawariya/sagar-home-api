@@ -1470,9 +1470,10 @@ def get_matching_inventory(
         effective_budget_max = budget_max if budget_max is not None else defaults["budget_max"]
 
         cursor.execute("""
-            SELECT l.*, u.full_name AS created_by_name
+            SELECT l.*, b.builder_name, u.full_name AS created_by_name
             FROM leads l
             LEFT JOIN users u ON u.id = l.created_by
+            LEFT JOIN builders b ON b.id = l.builder_id
             WHERE l.id != %s
               AND LOWER(IFNULL(l.lead_type, '')) IN ('seller', 'builder', 'landlord', 'owner', 'agent')
               AND (l.is_deleted IS NULL OR l.is_deleted = 0)
@@ -1667,9 +1668,10 @@ def get_inventory_leads(
     with get_db() as conn:
         cursor = conn.cursor()
         cursor.execute(
-            f"""SELECT l.*, u.full_name as created_by_name
+            f"""SELECT l.*, b.builder_name, u.full_name as created_by_name
                FROM leads l
                LEFT JOIN users u ON l.created_by = u.id
+               LEFT JOIN builders b ON b.id = l.builder_id
                WHERE l.lead_type IN ('seller', 'owner', 'landlord', 'builder', 'agent')
                AND (l.is_deleted IS NULL OR l.is_deleted = 0)
                ORDER BY l.created_at DESC, l.id DESC LIMIT %s OFFSET %s""",
@@ -1902,7 +1904,7 @@ def get_lead(lead_id: int, current_user: dict = Depends(get_current_user)):
     with get_db() as conn:
         cursor = conn.cursor()
         ensure_collaboration_tables(cursor)
-        cursor.execute("SELECT * FROM leads WHERE id = %s AND (is_deleted IS NULL OR is_deleted = 0)", (lead_id,))
+        cursor.execute("SELECT l.*, b.builder_name FROM leads l LEFT JOIN builders b ON b.id=l.builder_id WHERE l.id = %s AND (l.is_deleted IS NULL OR l.is_deleted = 0)", (lead_id,))
         lead = cursor.fetchone()
         
         if not lead:
@@ -1998,6 +2000,15 @@ def get_lead(lead_id: int, current_user: dict = Depends(get_current_user)):
                     m.floor as property_floor,
                     m.bhk as property_bhk,
                     m.area_size as property_size,
+                    m.area_unit as property_area_unit,
+                    m.car_parking_number as property_parking,
+                    m.required_amenities as property_amenities,
+                    m.park_facing as property_park_facing,
+                    m.park_at_rear as property_park_at_rear,
+                    m.wide_road as property_wide_road,
+                    m.main_road as property_main_road,
+                    m.peaceful_location as property_peaceful_location,
+                    m.corner as property_corner,
                     m.lead_status as property_status,
                     m.location as property_location,
                     m.address as property_address,
