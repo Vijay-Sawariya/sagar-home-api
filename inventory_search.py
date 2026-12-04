@@ -33,7 +33,7 @@ def criteria_sql(alias, values):
 
 
 def available_status_sql(column):
-    return f"LOWER(TRIM(COALESCE({column},''))) NOT IN ('sold','not available','already rented')"
+    return f"LOWER(TRIM(COALESCE({column},''))) NOT IN ('sold','already rented','un-available','unavailable','not available','notavailable')"
 
 
 def search_text_sql(column):
@@ -71,7 +71,7 @@ def property_search_cte():
 def register_routes(router, env):
     @router.get('/inventory-search')
     def search(address: str = Query('', max_length=200), location: str = Query('', max_length=200),
-               locations: Optional[List[str]] = Query(None), lead_type: str = '', capture_filter: str = '',
+               locations: Optional[List[str]] = Query(None), lead_type: str = '', capture_filter: str = '', inventory_status: str = '',
                floor: str = Query('', max_length=100), min_area: float = Query(None, ge=0),
                max_area: float = Query(None, ge=0), min_price: float = Query(None, ge=0),
                max_price: float = Query(None, ge=0), page: int = Query(1, ge=1),
@@ -81,12 +81,14 @@ def register_routes(router, env):
             raise HTTPException(422, 'Choose Sale or Rent.')
         if capture_filter not in ('', 'location_missing', 'direction_missing'):
             raise HTTPException(422, 'Choose a valid capture filter.')
+        if inventory_status not in ('', 'sold', 'already rented'):
+            raise HTTPException(422, 'Choose a valid inventory status.')
         values = dict(address=address, location=location, floor=floor, min_area=min_area, max_area=max_area)
         selected_locations = [value.strip() for value in (locations or []) if value.strip()]
         for low, high in ((min_area, max_area), (min_price, max_price)):
             if low is not None and high is not None and low > high:
                 raise HTTPException(422, 'Minimum must not exceed maximum.')
-        if not capture_filter and not lead_type and not selected_locations and not any(value.strip() if isinstance(value, str) else value is not None for value in [*values.values(), min_price, max_price]):
+        if not inventory_status and not capture_filter and not lead_type and not selected_locations and not any(value.strip() if isinstance(value, str) else value is not None for value in [*values.values(), min_price, max_price]):
             return {'items': [], 'total': 0, 'page': page, 'has_more': False}
         with env['get_db']() as conn:
             cursor = conn.cursor()
@@ -95,8 +97,14 @@ def register_routes(router, env):
             mw, ma = criteria_sql('e', values)
             lw[:0] = ["COALESCE(l.is_deleted,0)=0", "(LOWER(TRIM(l.lead_type)) IN ('seller','builder','owner','landlord','rent','agent') OR LOWER(TRIM(l.source_type))='cold_calling')"]
             mw.insert(0, 'e.is_deleted=0')
-            lw.append(available_status_sql('l.lead_status'))
-            mw.append(available_status_sql('e.inventory_status'))
+            if inventory_status:
+                lw.append("LOWER(TRIM(COALESCE(l.lead_status,''))) = %s")
+                la.append(inventory_status)
+                mw.append("LOWER(TRIM(COALESCE(e.inventory_status,''))) = %s")
+                ma.append(inventory_status)
+            else:
+                lw.append(available_status_sql('l.lead_status'))
+                mw.append(available_status_sql('e.inventory_status'))
             # Filter after property ranking so an unavailable canonical record
             # cannot reappear through an older duplicate in the other source.
             lw.append("EXISTS (SELECT 1 FROM ranked_properties rp WHERE rp.source='inventory' AND rp.id=l.id AND rp.property_rank=1)")
