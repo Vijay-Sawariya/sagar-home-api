@@ -56,8 +56,8 @@ def rows(env, kind, user, term, exact, fields):
                 where += ["LOWER(TRIM(l.source_type))='cold_calling'", "LOWER(COALESCE(l.lead_status,''))<>'sold'", "NOT (LOWER(COALESCE(l.lead_status,'')) REGEXP '(^|,)[[:space:]]*un-?available[[:space:]]*(,|$)')"]
             elif kind == 'agent':
                 where = ['l.is_deleted<>1']
-                base += ' JOIN builders b ON b.id=l.builder_id'
-                where += ["LOWER(l.lead_type)='agent'", "b.record_category IN ('Agent','Builder cum Agent')", "LOWER(COALESCE(l.lead_status,'')) NOT IN ('sold','closed/lost','already rented')", "NOT (LOWER(COALESCE(l.lead_status,'')) REGEXP '(^|,)[[:space:]]*un-?available[[:space:]]*(,|$)')"]
+                base += ' LEFT JOIN builders b ON b.id=l.builder_id'
+                where += ["LOWER(l.lead_type)='agent'", "(COALESCE(l.builder_id,0)=0 OR b.record_category IN ('Agent','Builder cum Agent'))", "LOWER(COALESCE(l.lead_status,'')) NOT IN ('sold','closed/lost','already rented')", "NOT (LOWER(COALESCE(l.lead_status,'')) REGEXP '(^|,)[[:space:]]*un-?available[[:space:]]*(,|$)')"]
             else:
                 assignment = columns('lead_assignments')
                 membership = []

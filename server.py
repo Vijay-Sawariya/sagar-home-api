@@ -858,6 +858,7 @@ class LeadCreate(BaseModel):
     floor_pricing: Optional[List[dict]] = None
 
 class BuilderResponse(BaseModel):
+    record_category: Optional[str] = 'Builder'
     id: int
     builder_name: str
     company_name: Optional[str]
@@ -2451,7 +2452,7 @@ def get_builders(
     with get_db() as conn:
         cursor = conn.cursor()
         cursor.execute(
-            "SELECT * FROM builders ORDER BY builder_name ASC, id ASC LIMIT %s OFFSET %s",
+            "SELECT * FROM builders WHERE COALESCE(is_deleted,0)=0 ORDER BY builder_name ASC, id ASC LIMIT %s OFFSET %s",
             (limit, skip)
         )
         builders = cursor.fetchall()

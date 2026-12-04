@@ -83,7 +83,7 @@ def phone_key(value):
 
 def duplicates(data, existing):
     sale = data['lead_type'] in ('seller', 'builder', 'owner')
-    group = ('seller', 'builder', 'owner') if sale else ('landlord', 'rent')
+    group = ('agent',) if data['lead_type'] == 'agent' else ('seller', 'builder', 'owner') if sale else ('landlord', 'rent')
     return (str(existing.get('lead_type', '')).strip().lower() in group
             and (sale or phone_key(data.get('phone')) == phone_key(existing.get('phone')))
             and all(address_key(data.get(k)) and address_key(data.get(k)) == address_key(existing.get(k))
@@ -105,7 +105,7 @@ def conversion_data(payload, entry, user, lead_model):
         raise HTTPException(422, 'Name, location and address are required.')
     if not re.fullmatch(r'\+?[0-9 ()-]{8,22}', data['phone']) or len(re.sub(r'\D', '', data['phone'])) < 10:
         raise HTTPException(422, 'Enter one primary phone number with at least 10 digits.')
-    if data['lead_type'] not in ('seller', 'builder', 'landlord') or data.get('unit') not in ('CR', 'L', 'K'):
+    if data['lead_type'] not in ('seller', 'builder', 'landlord', 'agent') or data.get('unit') not in ('CR', 'L', 'K'):
         raise HTTPException(422, 'Choose a valid inventory type and price unit.')
     if data.get('property_type') not in ('Builder Floor', 'Apartment', 'Commercial', 'Office Space', 'Shop', 'Plot', 'Villa', 'Farm House'):
         raise HTTPException(422, 'Choose a valid property type.')
@@ -181,13 +181,14 @@ def convert(conn, entry_id, payload, user, lead_model):
         if entry.get('construction_stage') is not None:
             data['construction_stage'] = validate_stage(entry['construction_stage'])
         if data.get('builder_id'):
-            cursor.execute('SELECT id FROM builders WHERE id=%s AND COALESCE(is_deleted,0)=0', (data['builder_id'],))
-            if not cursor.fetchone():
-                raise HTTPException(422, 'Select an available builder.')
+            cursor.execute('SELECT id,record_category FROM builders WHERE id=%s AND COALESCE(is_deleted,0)=0', (data['builder_id'],))
+            owner = cursor.fetchone()
+            if not owner or (data['lead_type'] == 'agent' and owner.get('record_category') not in ('Agent', 'Builder cum Agent')):
+                raise HTTPException(422, 'Select an available Agent or Builder cum Agent for Agent Inventory.')
         cursor.execute("SHOW TABLES LIKE 'telecaller\\_leads'")
         stores = ['leads', 'telecaller_leads'] if cursor.fetchone() else ['leads']
         for table in stores:
-            cursor.execute(f"SELECT id,phone,address,location,lead_type FROM {table} WHERE COALESCE(is_deleted,0)<>1 AND LOWER(TRIM(lead_type)) IN ('seller','builder','owner','landlord','rent') ORDER BY id")
+            cursor.execute(f"SELECT id,phone,address,location,lead_type FROM {table} WHERE COALESCE(is_deleted,0)<>1 AND LOWER(TRIM(lead_type)) IN ('seller','builder','owner','landlord','rent','agent') ORDER BY id")
             for existing in cursor.fetchall():
                 if duplicates(data, existing):
                     raise HTTPException(409, f"Duplicate inventory already exists: Lead #{existing['id']} ({table}). Use View Lead when available.")
