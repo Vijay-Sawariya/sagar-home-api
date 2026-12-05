@@ -72,6 +72,31 @@ def attach_contact_badges(cursor, items):
         item.update(contact_is_agent=key in agents, contact_lead_ids=leads.get(key, []))
 
 
+def repeat_assignment_candidates(cursor, candidates, allowed):
+    """Batch owner discovery before taking row locks or opening transactions."""
+    keys = sorted({phone_key(row.get('phone')) for row in candidates
+                   if len(phone_key(row.get('phone'))) == 10})
+    owners = {}
+    for offset in range(0, len(keys), 100):
+        variants = [value for key in keys[offset:offset + 100]
+                    for value in (key, '91' + key, '0091' + key, '0' + key)]
+        marks = ','.join(['%s'] * len(variants))
+        cursor.execute(f"""SELECT leads.phone,
+            (SELECT la.user_id FROM lead_assignments la WHERE la.lead_id=leads.id
+             ORDER BY la.assigned_at DESC,la.user_id DESC LIMIT 1) assigned_to
+            FROM leads WHERE COALESCE(is_deleted,0)<>1
+             AND LOWER(TRIM(lead_type)) IN ('buyer','tenant') AND {phone_expr()} IN ({marks})
+            UNION ALL SELECT phone,assigned_to FROM sheet_enquiries
+            WHERE is_deleted=0 AND assigned_to IS NOT NULL AND status<>'Invalid'
+             AND {phone_expr()} IN ({marks})""", variants + variants)
+        for row in cursor.fetchall():
+            if row.get('assigned_to'):
+                owners.setdefault(phone_key(row.get('phone')), set()).add(int(row['assigned_to']))
+    return [row for row in candidates
+            if len(owners.get(phone_key(row.get('phone')), set())) == 1
+            and next(iter(owners[phone_key(row.get('phone'))])) in allowed]
+
+
 def unpack(value, default=None):
     try:
         return json.loads(value) if value else (default if default is not None else {})
@@ -242,7 +267,7 @@ def register_routes(router, get_db, get_user, columns, table_exists, active_user
             return
         allowed = {int(u['id']) for u in employees(c, user)}
         c.execute("SELECT id,phone FROM sheet_enquiries WHERE is_deleted=0 AND assigned_to IS NULL AND main_lead_id IS NULL AND status<>'Invalid' ORDER BY id")
-        candidates = list(c.fetchall())
+        candidates = repeat_assignment_candidates(c, list(c.fetchall()), allowed)
         for candidate in candidates:
             key = phone_key(candidate.get('phone'))
             if len(key) != 10:
