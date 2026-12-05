@@ -269,7 +269,13 @@ def register_routes(router, get_db, get_user, columns, table_exists, active_user
                 duplicates: bool = False, sort: str = 'newest', tab: str = 'general', page: int = Query(1, ge=1), user: dict = Depends(authorized_user)):
         with get_db() as conn:
             c = conn.cursor(); ready(c)
-            assign_repeats(c, conn, user)
+            # Automatic assignment is enrichment, not a prerequisite for browsing.
+            # Its failed transaction is rolled back inside assign_repeats.
+            try:
+                assign_repeats(c, conn, user)
+            except Exception:
+                conn.rollback()
+                logging.getLogger(__name__).exception('Repeat assignment failed while listing enquiries')
             where, args = scope(user)
             if tab not in ('general', 'magicbricks'):
                 raise HTTPException(422, 'Choose a valid enquiry source.')
