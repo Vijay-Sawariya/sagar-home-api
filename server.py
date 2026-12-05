@@ -24,7 +24,7 @@ from property_capture import hydrate_captures, sync_capture
 from construction_stage import validate_stage
 import inventory_recipient_matching
 import schema_setup
-from database_connection import open_connection
+from database_connection import checkout_connection
 
 # Import for AI features
 try:
@@ -244,7 +244,7 @@ def api_health():
 # ============= Database Helper =============
 @contextmanager
 def get_db():
-    connection = open_connection(MYSQL_CONFIG)
+    connection = checkout_connection(MYSQL_CONFIG)
     try:
         yield connection
     finally:
