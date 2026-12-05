@@ -754,26 +754,28 @@ def parse_floor_pricing_from_notes(notes: str) -> Dict[str, float]:
 
 def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)):
     try:
-        token = credentials.credentials
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-        user_id = payload.get("sub")
-        if user_id is None:
-            raise HTTPException(status_code=401, detail="Invalid token")
-        
+        payload = jwt.decode(credentials.credentials, SECRET_KEY, algorithms=[ALGORITHM])
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=401, detail="Token expired")
+    except jwt.InvalidTokenError:
+        raise HTTPException(status_code=401, detail="Invalid token")
+
+    user_id = payload.get("sub")
+    if user_id is None:
+        raise HTTPException(status_code=401, detail="Invalid token")
+
+    try:
         with get_db() as conn:
             cursor = conn.cursor()
             cursor.execute("SELECT * FROM users WHERE id = %s", (user_id,))
             user = cursor.fetchone()
-            
-        if user is None:
-            raise HTTPException(status_code=401, detail="User not found")
-        
-        return user
-    except jwt.ExpiredSignatureError:
-        raise HTTPException(status_code=401, detail="Token expired")
-    except Exception as e:
-        logging.error(f"Auth error: {e}")
-        raise HTTPException(status_code=401, detail="Invalid token")
+    except Exception:
+        logging.exception("Database unavailable during session validation")
+        raise HTTPException(status_code=503, detail="Service temporarily unavailable. Please try again.")
+
+    if user is None:
+        raise HTTPException(status_code=401, detail="User not found")
+    return user
 
 # ============= Models =============
 class UserCreate(BaseModel):
