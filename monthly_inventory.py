@@ -81,9 +81,26 @@ def phone_key(value):
     return digits
 
 
+def floor_key(value):
+    if isinstance(value, list):
+        value = ','.join(value)
+    value = str(value or '').strip().lower()
+    for label, short in (('first floor','ff'),('second floor','sf'),('third floor','tf'),('ground floor','gf'),('basement','bmt'),('terrace','terr')):
+        value = value.replace(label, short)
+    return '+'.join(sorted(set(filter(None, re.split(r'[\s,+&]+', value)))))
+
+
+def listing_identity(row):
+    key = (address_key(row.get('address')), address_key(row.get('location')), floor_key(row.get('floor')))
+    return key if all(key) else None
+
+
 def duplicates(data, existing):
     sale = data['lead_type'] in ('seller', 'builder', 'owner')
     group = ('agent',) if data['lead_type'] == 'agent' else ('seller', 'builder', 'owner') if sale else ('landlord', 'rent')
+    if sale:
+        key = listing_identity(data)
+        return str(existing.get('lead_type', '')).strip().lower() in group and key is not None and key == listing_identity(existing)
     return (str(existing.get('lead_type', '')).strip().lower() in group
             and (sale or phone_key(data.get('phone')) == phone_key(existing.get('phone')))
             and all(address_key(data.get(k)) and address_key(data.get(k)) == address_key(existing.get(k))
@@ -188,7 +205,7 @@ def convert(conn, entry_id, payload, user, lead_model):
         cursor.execute("SHOW TABLES LIKE 'telecaller\\_leads'")
         stores = ['leads', 'telecaller_leads'] if cursor.fetchone() else ['leads']
         for table in stores:
-            cursor.execute(f"SELECT id,phone,address,location,lead_type FROM {table} WHERE COALESCE(is_deleted,0)<>1 AND LOWER(TRIM(lead_type)) IN ('seller','builder','owner','landlord','rent','agent') ORDER BY id")
+            cursor.execute(f"SELECT id,name,phone,address,location,floor,lead_type FROM {table} WHERE COALESCE(is_deleted,0)<>1 AND LOWER(TRIM(lead_type)) IN ('seller','builder','owner','landlord','rent','agent') ORDER BY id")
             for existing in cursor.fetchall():
                 if duplicates(data, existing):
                     raise HTTPException(409, f"Duplicate inventory already exists: Lead #{existing['id']} ({table}). Use View Lead when available.")
@@ -290,14 +307,16 @@ def register_routes(router, get_db, get_current_user, lead_model):
             hydrate_captures(cursor, rows)
             matches = {}
             if rows:
-                cursor.execute("SELECT id,address,location FROM leads WHERE COALESCE(is_deleted,0)=0 AND LOWER(lead_type) IN ('seller','builder','owner','landlord','agent') ORDER BY id DESC")
+                cursor.execute("SELECT id,name,phone,address,location,floor FROM leads WHERE COALESCE(is_deleted,0)=0 AND LOWER(lead_type) IN ('seller','builder','owner','landlord','agent') ORDER BY id DESC")
                 for lead in cursor.fetchall():
-                    matches.setdefault((address_key(lead['address']), address_key(lead['location'])), lead['id'])
+                    key = listing_identity(lead)
+                    if key:
+                        matches.setdefault(key, lead['id'])
             cursor.execute('SELECT id,book_month,category FROM monthly_inventory_pdfs')
             pdfs = {(str(p['book_month']), p['category']): p['id'] for p in cursor.fetchall()}
             for row in rows:
-                key = (address_key(row['address']), address_key(row['location']))
-                row['matching_lead_id'] = matches.get(key) if all(key) else None
+                key = listing_identity(row)
+                row['matching_lead_id'] = matches.get(key) if key else None
                 row['pdf_id'] = pdfs.get((str(row['book_month']), row['category']))
             cursor.execute("SELECT DISTINCT location FROM monthly_inventory_entries WHERE is_deleted=0 AND location IS NOT NULL AND TRIM(location)<>'' ORDER BY location")
             locations_available = [row['location'] for row in cursor.fetchall()]
