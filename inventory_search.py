@@ -10,20 +10,22 @@ from inventory_sort import address_order_sql
 
 def criteria_sql(alias, values):
     where, args = [], []
+    normalize = lambda column: f"REGEXP_REPLACE(LOWER({search_text_sql(column)}), '[[:space:],.‐‑‒–—−-]+', '')"
     for field in ('address', 'location', 'floor'):
         value = values.get(field, '').strip()
         if value:
             if field == 'address':
                 # Use the same separators as property identity matching, on both
                 # stored addresses and input, independent of legacy collations.
-                normalize = lambda column: f"REGEXP_REPLACE(LOWER({search_text_sql(column)}), '[[:space:],.‐‑‒–—−-]+', '')"
                 where.append(f"{normalize(alias + '.address')} LIKE {normalize('%s')} ESCAPE '!'")
+            elif field == 'location':
+                where.append(f"{normalize(alias + '.location')} LIKE {normalize('%s')} ESCAPE '!'")
             else:
                 where.append(f"{alias}.{field} LIKE %s ESCAPE '!'")
             args.append('%' + value.replace('!', '!!').replace('%', '!%').replace('_', '!_') + '%')
     locations = list(dict.fromkeys(value.strip() for value in (values.get('locations') or []) if value.strip()))
     if locations:
-        where.append('(' + ' OR '.join(f"{alias}.location LIKE %s ESCAPE '!'" for _ in locations) + ')')
+        where.append('(' + ' OR '.join(f"{normalize(alias + '.location')} LIKE {normalize('%s')} ESCAPE '!'" for _ in locations) + ')')
         args.extend('%' + value.replace('!', '!!').replace('%', '!%').replace('_', '!_') + '%' for value in locations)
     for field, operator in (('min_area', '>='), ('max_area', '<=')):
         if values.get(field) is not None:
