@@ -159,6 +159,29 @@ class CaptureFilterTest(unittest.TestCase):
             self.db.execute('DELETE FROM monthly_inventory_books')
             self.assertEqual(self.client.get('/inventory-search', params={'inventory_source': 'current_month'}).json()['total'], 0)
 
+    def test_latest_book_sale_missing_location_with_location_variants(self):
+        self.db.executescript("""
+            INSERT INTO monthly_inventory_entries(id,book_id,is_deleted,inventory_status,address,location) VALUES
+            (20,1,0,'Available','G1','GK-1'),
+            (21,1,0,'Available','G2','GK1'),
+            (22,1,0,'Available','G3','GK 1'),
+            (23,1,0,'Available','G4','GK 2'),
+            (24,1,0,'Sold','G5','GK 1');
+            INSERT INTO leads(id,is_deleted,lead_type,lead_status,address,location,Property_locationUrl) VALUES
+            (25,0,'seller','Available','G3','GK 1','saved-map');
+        """)
+        with patch.object(inventory_search, 'datetime') as clock, patch.object(inventory_search, 'address_order_sql', return_value='id'), patch.object(inventory_search, 'hydrate_captures'):
+            clock.now.return_value = datetime(2026, 12, 6)
+            params = {'inventory_source': 'current_month', 'lead_type': 'sale',
+                      'capture_filter': 'location_missing', 'locations': ['GK 1']}
+            response = self.client.get('/inventory-search', params=params)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(sorted(item['record']['id'] for item in response.json()['items']), [20, 21])
+            self.assertEqual(response.json()['total'], 2)
+            params.pop('locations')
+            params['location'] = 'GK 1'
+            self.assertEqual(self.client.get('/inventory-search', params=params).json()['total'], 2)
+
     def test_separate_floors_and_duplicate_owner(self):
         self.db.executescript("""
             INSERT INTO leads(id,is_deleted,lead_type,lead_status,address,location,floor,name,phone) VALUES
