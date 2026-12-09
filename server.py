@@ -1907,7 +1907,7 @@ def get_lead(lead_id: int, current_user: dict = Depends(get_current_user)):
     with get_db() as conn:
         cursor = conn.cursor()
         ensure_collaboration_tables(cursor)
-        cursor.execute("SELECT l.*, b.builder_name FROM leads l LEFT JOIN builders b ON b.id=l.builder_id WHERE l.id = %s AND (l.is_deleted IS NULL OR l.is_deleted = 0)", (lead_id,))
+        cursor.execute("SELECT l.*, b.builder_name, u.full_name AS created_by_name FROM leads l LEFT JOIN builders b ON b.id=l.builder_id LEFT JOIN users u ON u.id=l.created_by WHERE l.id = %s AND (l.is_deleted IS NULL OR l.is_deleted = 0)", (lead_id,))
         lead = cursor.fetchone()
         
         if not lead:
