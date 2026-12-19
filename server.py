@@ -299,7 +299,7 @@ APP_FEATURE_FLAGS = {
     "seller_inventory": "Inventory",
     "builders_agents": "Builders",
     "followups": "Reminders",
-    "daily_workbench": "Workbench",
+    "daily_workbench": "My Work",
     "legacy_inventory": "Legacy Inventory",
     "enquiry_management": "Advertisement Enquiries",
     "assigned_leads": "Assigned Leads",
@@ -6413,6 +6413,9 @@ register_global_search_routes(api_router, globals())
 
 from inventory_search import register_routes as register_inventory_search_routes
 register_inventory_search_routes(api_router, globals())
+
+from my_work import register_routes as register_my_work_routes
+register_my_work_routes(api_router, globals())
 
 app.include_router(api_router)
 

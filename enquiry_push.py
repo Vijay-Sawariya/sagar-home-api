@@ -18,6 +18,13 @@ def ensure_devices(cursor):
         KEY user_devices (user_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4''')
 
+    cursor.execute('''CREATE TABLE IF NOT EXISTS mobile_enquiry_push_deliveries (
+        token VARCHAR(255) NOT NULL, user_id INT NOT NULL,
+        enquiry_id BIGINT UNSIGNED NOT NULL,
+        delivered_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (token,user_id,enquiry_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4''')
+
 
 def expo_send(messages):
     headers = {'Content-Type': 'application/json', 'Accept': 'application/json'}
@@ -39,7 +46,7 @@ def dispatch(get_db, send=expo_send):
         if not c.fetchone()['acquired']:
             return
         try:
-            c.execute('SELECT d.token,d.user_id,d.last_enquiry_id,u.role FROM mobile_enquiry_push_devices d JOIN users u ON u.id=d.user_id ORDER BY d.updated_at DESC LIMIT 500')
+            c.execute('SELECT d.token,d.user_id,d.last_enquiry_id,u.role FROM mobile_enquiry_push_devices d JOIN users u ON u.id=d.user_id ORDER BY d.updated_at DESC')
             devices = list(c.fetchall())
             c.execute('SELECT COALESCE(MAX(id),0) id FROM sheet_enquiries')
             maximum = int(c.fetchone()['id'])
@@ -52,25 +59,24 @@ def dispatch(get_db, send=expo_send):
                 if not flags.get('enquiry_management', flags.get('__default__', True)):
                     continue
                 where, args = scope({'id':device['user_id'], 'role':device['role']})
-                c.execute(f'SELECT e.* FROM sheet_enquiries e WHERE {where} AND e.id>%s AND e.id<=%s ORDER BY e.id LIMIT 10', args + [device['last_enquiry_id'], maximum])
+                c.execute(f'''SELECT e.* FROM sheet_enquiries e WHERE {where} AND e.id>%s AND e.id<=%s
+                    AND NOT EXISTS (SELECT 1 FROM mobile_enquiry_push_deliveries sent
+                        WHERE sent.token=%s AND sent.user_id=%s AND sent.enquiry_id=e.id)
+                    ORDER BY e.id LIMIT 10''', args + [device['last_enquiry_id'], maximum, device['token'], device['user_id']])
                 rows = list(c.fetchall())
                 if not rows:
-                    c.execute('UPDATE mobile_enquiry_push_devices SET last_enquiry_id=%s WHERE token=%s AND user_id=%s', (maximum, device['token'], device['user_id']))
-                    conn.commit()
                     continue
                 messages = [{'to':device['token'], 'title':'New ' + wire(row).get('source','') + ' enquiry',
-                             'body':'A new enquiry is ready to review.', 'sound':'default',
+                             'body':'A new enquiry is ready to review.', 'sound':'default', 'priority':'high',
                              'data':{'type':'enquiry','enquiryId':int(row['id'])}} for row in rows]
                 try:
                     tickets = send(messages)
-                    cursor = int(device['last_enquiry_id'])
                     for row, ticket in zip(rows, tickets):
                         if ticket.get('status') != 'ok':
                             if ticket.get('details',{}).get('error') == 'DeviceNotRegistered':
                                 c.execute('DELETE FROM mobile_enquiry_push_devices WHERE token=%s', (device['token'],))
                             break
-                        cursor = int(row['id'])
-                    c.execute('UPDATE mobile_enquiry_push_devices SET last_enquiry_id=%s WHERE token=%s AND user_id=%s', (cursor,device['token'],device['user_id']))
+                        c.execute('INSERT IGNORE INTO mobile_enquiry_push_deliveries (token,user_id,enquiry_id) VALUES (%s,%s,%s)', (device['token'],device['user_id'],row['id']))
                     conn.commit()
                 except Exception:
                     conn.rollback()

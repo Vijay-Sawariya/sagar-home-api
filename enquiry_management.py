@@ -99,7 +99,8 @@ def repeat_assignment_candidates(cursor, candidates, allowed):
 
 def unpack(value, default=None):
     try:
-        return json.loads(value) if value else (default if default is not None else {})
+        parsed = json.loads(value) if value else None
+        return parsed if isinstance(parsed, dict) else (default if default is not None else {})
     except (TypeError, ValueError):
         return default if default is not None else {}
 
@@ -111,6 +112,10 @@ def wire(row):
         result['original'] = unpack(row.get('original_json'))
         result['current'] = unpack(row.get('current_json'))
         result['qualification'] = unpack(row.get('qualification_json'))
+        for snapshot in (result['original'], result['current']):
+            for key in ('questions', 'answers'):
+                if not isinstance(snapshot.get(key), list):
+                    snapshot[key] = []
         result['source'] = ('Magicbricks' if row.get('spreadsheet_id') == 'magicbricks' and row.get('worksheet') == 'Magic Brick Enquiries' else 'Website-Enquiry' if row.get('spreadsheet_id') == 'https://sagarhome.com'
                             and row.get('worksheet') == 'Website-Enquiry' else 'Meta Ad')
         current = result['current']
@@ -345,7 +350,7 @@ def register_routes(router, get_db, get_user, columns, table_exists, active_user
                 item = wire(row)
                 # Cards only need the Q&A; source snapshots/raw import rows belong in detail.
                 original = item.get('original') or {}
-                item['original'] = {k: original.get(k, []) for k in ('questions', 'answers')}
+                item['original'] = {k: original[k] if isinstance(original.get(k), list) else [] for k in ('questions', 'answers')}
                 for key in ('current', 'qualification', 'source_changed'):
                     item.pop(key, None)
                 items.append(item)
