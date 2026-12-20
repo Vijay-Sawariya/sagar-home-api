@@ -1473,7 +1473,7 @@ def get_matching_inventory(
         effective_budget_max = budget_max if budget_max is not None else defaults["budget_max"]
 
         cursor.execute("""
-            SELECT l.*, b.builder_name, u.full_name AS created_by_name
+            SELECT l.*, b.builder_name, b.company_name AS builder_company_name, u.full_name AS created_by_name
             FROM leads l
             LEFT JOIN users u ON u.id = l.created_by
             LEFT JOIN builders b ON b.id = l.builder_id
@@ -1671,7 +1671,7 @@ def get_inventory_leads(
     with get_db() as conn:
         cursor = conn.cursor()
         cursor.execute(
-            f"""SELECT l.*, b.builder_name, u.full_name as created_by_name
+            f"""SELECT l.*, b.builder_name, b.company_name AS builder_company_name, u.full_name as created_by_name
                FROM leads l
                LEFT JOIN users u ON l.created_by = u.id
                LEFT JOIN builders b ON b.id = l.builder_id
@@ -1907,7 +1907,7 @@ def get_lead(lead_id: int, current_user: dict = Depends(get_current_user)):
     with get_db() as conn:
         cursor = conn.cursor()
         ensure_collaboration_tables(cursor)
-        cursor.execute("SELECT l.*, b.builder_name, u.full_name AS created_by_name FROM leads l LEFT JOIN builders b ON b.id=l.builder_id LEFT JOIN users u ON u.id=l.created_by WHERE l.id = %s AND (l.is_deleted IS NULL OR l.is_deleted = 0)", (lead_id,))
+        cursor.execute("SELECT l.*, b.builder_name, b.company_name AS builder_company_name, u.full_name AS created_by_name FROM leads l LEFT JOIN builders b ON b.id=l.builder_id LEFT JOIN users u ON u.id=l.created_by WHERE l.id = %s AND (l.is_deleted IS NULL OR l.is_deleted = 0)", (lead_id,))
         lead = cursor.fetchone()
         
         if not lead:

@@ -187,7 +187,7 @@ def register_routes(router, env):
                     continue
                 placeholders = ','.join(['%s'] * len(ids))
                 if source == 'inventory':
-                    cursor.execute(f'SELECT l.*,u.full_name AS created_by_name FROM leads l LEFT JOIN users u ON u.id=l.created_by WHERE l.id IN ({placeholders})', ids)
+                    cursor.execute(f'SELECT l.*,b.company_name AS builder_company_name,u.full_name AS created_by_name FROM leads l LEFT JOIN builders b ON b.id=l.builder_id LEFT JOIN users u ON u.id=l.created_by WHERE l.id IN ({placeholders})', ids)
                     rows = list(cursor.fetchall())
                     env['attach_current_assignees'](cursor, rows)
                     rows = env['apply_lead_masking_batch'](cursor, rows, user)

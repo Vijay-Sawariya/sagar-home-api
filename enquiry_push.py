@@ -114,24 +114,27 @@ def register_push_routes(router, get_db, authorized_user, ready):
     task = None
 
     async def worker():
+        setup_needed = True
+        def setup():
+            with get_db() as conn:
+                c = conn.cursor(); ready(c); ensure_devices(c); conn.commit()
         while True:
             try:
+                if setup_needed:
+                    await asyncio.to_thread(setup)
+                    setup_needed = False
                 await asyncio.to_thread(dispatch,get_db)
             except asyncio.CancelledError:
                 raise
             except Exception:
+                setup_needed = True
                 logging.warning('Enquiry push worker unavailable; retrying after setup')
-            await asyncio.sleep(15)
+            await asyncio.sleep(30)
 
     @router.on_event('startup')
     async def start():
         nonlocal task
         if os.getenv('ENQUIRY_PUSH_ENABLED','1') == '1':
-            try:
-                with get_db() as conn:
-                    c=conn.cursor(); ready(c); ensure_devices(c); conn.commit()
-            except Exception:
-                logging.warning('Enquiry push setup pending; device registration will retry setup')
             task=asyncio.create_task(worker())
 
     @router.on_event('shutdown')
