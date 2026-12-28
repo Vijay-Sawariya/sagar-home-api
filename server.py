@@ -3060,7 +3060,16 @@ def delete_reminder(reminder_id: int, current_user: dict = Depends(get_current_u
     """Delete an action/reminder"""
     with get_db() as conn:
         cursor = conn.cursor()
-        cursor.execute("DELETE FROM actions WHERE id = %s AND user_id = %s", (reminder_id, current_user['id']))
+        ensure_action_assignment_column(cursor)
+        # Match update permissions: admins manage all reminders; creators and
+        # assignees may manage their own. Keep the check in the DELETE itself.
+        if str(current_user.get('role', '')).strip().lower() == 'admin':
+            cursor.execute("DELETE FROM actions WHERE id = %s", (reminder_id,))
+        else:
+            cursor.execute(
+                "DELETE FROM actions WHERE id = %s AND (user_id = %s OR assigned_to = %s)",
+                (reminder_id, current_user['id'], current_user['id']),
+            )
         conn.commit()
         
         if cursor.rowcount == 0:
